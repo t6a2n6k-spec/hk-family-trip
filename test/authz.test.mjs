@@ -59,14 +59,20 @@ test('復原刪除別人的地點允許保留原本的 by（只要是既有成�
   );
 });
 
-test('保留幫家人代記帳（payer 可選其他成員）', () => {
+test('保留幫家人代記帳（payer 可選其他成員），支援 CNY 與 MOP', () => {
   const s = sampleState();
   const after = applyOps(
     s,
-    [{ op: 'put', coll: 'expenses', id: 'e1', value: { title: '晚餐', amount: 500, cur: 'HKD', payer: 'm1', for: ['m1', 'm2'], date: '2027-01-29', at: 1 } }],
+    [
+      { op: 'put', coll: 'expenses', id: 'e1', value: { title: '晚餐', amount: 500, cur: 'HKD', payer: 'm1', for: ['m1', 'm2'], date: '2027-01-29', at: 1 } },
+      { op: 'put', coll: 'expenses', id: 'e2', value: { title: '珠海晚餐', amount: 280, cur: 'CNY', payer: 'm1', for: ['m1', 'm2'], date: '2027-02-01', at: 2 } },
+      { op: 'put', coll: 'expenses', id: 'e3', value: { title: '蛋撻', amount: 66, cur: 'MOP', payer: 'm2', for: ['m1', 'm2'], date: '2027-02-02', at: 3 } },
+    ],
     { memberId: 'm2', isAdmin: false }
   );
   assert.equal(after.expenses.e1.payer, 'm1');
+  assert.equal(after.expenses.e2.cur, 'CNY');
+  assert.equal(after.expenses.e3.cur, 'MOP');
 });
 
 test('一般成員只能改自己的名字，不能新增／刪除成員，也不能改行程設定或匯入備份', () => {

@@ -52,7 +52,7 @@ const SESSION_TTL_SEC = Math.floor(SESSION_TTL_MS / 1000);
 const CACHE_TTL_MS = 30 * 1000;
 const MAX_STATE_BYTES = 900_000;
 const BACKUP_KEEP_DAYS = 14;
-const DISABLE_TRANSITOUS = process.env.DISABLE_TRANSITOUS === '1';
+const DISABLE_TRANSITOUS = process.env.ENABLE_TRANSITOUS !== '1';
 
 const firebaseApp = initializeApp({
   credential: applicationDefault(),
@@ -373,7 +373,7 @@ const osm = lane(1100);
 const transit = lane(150);
 
 const search = q => cached('s:' + q, 864e5, () => osm(async () => (
-  await get('https://nominatim.openstreetmap.org/search?format=jsonv2&extratags=1&limit=8&bounded=1&viewbox=113.82,22.53,114.45,22.13&accept-language=zh-HK&q=' + encodeURIComponent(q))
+  await get('https://nominatim.openstreetmap.org/search?format=jsonv2&extratags=1&limit=8&bounded=1&viewbox=113.25,22.88,114.65,22.05&accept-language=zh-HK&q=' + encodeURIComponent(q))
 ).map(h => ({
   name: h.name || h.display_name.split(',')[0],
   addr: h.display_name.split(', ').slice(1, 4).join('、'),
@@ -383,7 +383,7 @@ const search = q => cached('s:' + q, 864e5, () => osm(async () => (
   oh: h.extratags?.opening_hours || '',
 }))));
 
-const norm = s => String(s).toLowerCase().replace(/香港|[\s()（）·・\-]/g, '');
+const norm = s => String(s).toLowerCase().replace(/香港|澳門|珠海|深圳|[\s()（）·・\-]/g, '');
 const hours = (name, lat, lng) => cached(['h', name, lat, lng].join('|'), 864e5, () => osm(async () => {
   const d = 0.003, q = norm(name);
   const j = await get(`https://nominatim.openstreetmap.org/search?format=jsonv2&extratags=1&namedetails=1&limit=10&bounded=1&viewbox=${lng - d},${lat + d},${lng + d},${lat - d}&accept-language=zh-HK&q=${encodeURIComponent(name)}`);
@@ -438,7 +438,7 @@ async function route({ from, to, mode, date, time }) {
 
 const rate = () => cached('rate', 6 * 36e5, async () => {
   const j = await get('https://open.er-api.com/v6/latest/HKD');
-  return { twd: j.rates.TWD, at: j.time_last_update_unix * 1000 };
+  return { twd: j.rates.TWD, cny: j.rates.CNY, mop: j.rates.MOP, at: j.time_last_update_unix * 1000 };
 });
 const weather = () => cached('wx', 36e5, async () => Object.fromEntries(
   (await get('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=tc')).weatherForecast
@@ -607,7 +607,7 @@ const server = http.createServer(async (req, res) => {
         return json(
           res,
           200,
-          { me: { id: access.memberId, isAdmin: access.isAdmin, name: member?.name || '', photo: safePhotoUrl(member?.photo) } },
+          { me: { id: access.memberId, isAdmin: access.isAdmin, name: member?.name || '', photo: safePhotoUrl(member?.photo) }, transitEnabled: !DISABLE_TRANSITOUS },
           { 'Set-Cookie': sessionCookieHeader(req, rawToken, SESSION_TTL_SEC) }
         );
       }
@@ -731,6 +731,7 @@ const server = http.createServer(async (req, res) => {
           isAdmin: session.isAdmin,
           name: m?.name || '',
           photo: safePhotoUrl(m?.photo),
+          transitEnabled: !DISABLE_TRANSITOUS,
         });
       }
 

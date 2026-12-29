@@ -1,14 +1,25 @@
 // 純計算，前端、後端、測試共用。
 export const CATS = { sight: '景點', food: '正餐', snack: '小吃', shop: '購物', night: '夜景', stay: '住宿', transport: '交通點' };
 export const PRIO = { must: '必去', want: '想去', backup: '備案' };
+export const AREAS = ['香港島', '九龍', '新界', '離島', '澳門', '珠海', '深圳'];
+export const CURRENCIES = { HKD: '港幣', TWD: '台幣', CNY: '人民幣', MOP: '澳門元' };
+export const CUR_SYM = { HKD: 'HK$', TWD: 'NT$', CNY: '¥', MOP: 'MOP$' };
 export const isAnchor = p => p.cat === 'stay' || p.cat === 'transport';
 
-// 粗略分區（矩形近似），可在景點裡手動改。
+// 粗略分區（港、澳、珠、深近似範圍），可在景點「更多設定」手動改。
 export function areaOf(lat, lng) {
+  if (lat >= 22.10 && lat <= 22.216 && lng >= 113.52 && lng <= 113.62 && !(lat < 22.165 && lng < 113.55)) return '澳門';
+  if (lng < 113.78) return '珠海';
+  if (lat > 22.535 || (lng < 114.01 && lat > 22.495)) return '深圳';
   if (lng < 114.075 || (lng < 114.16 && lat < 22.24)) return '離島';
   if (lat < 22.2925 && lng < 114.265) return '香港島';
   if (lat < 22.352 && lng > 114.12 && lng < 114.245) return '九龍';
   return '新界';
+}
+
+export function cityOfArea(area) {
+  if (area === '澳門' || area === '珠海' || area === '深圳') return area;
+  return '香港';
 }
 
 export function km(a, b) {
@@ -32,6 +43,8 @@ export const toTime = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:
 export const weekday = date => new Date(date + 'T00:00:00Z').getUTCDay();
 export const addDays = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
+const validManualMin = v => v !== null && v !== undefined && v !== '' && Number.isFinite(+v) && +v >= 0 && +v <= 600;
+
 // 依序推算每站抵達／離開時間。legOf(from, to, mode, time) 回傳 {min,...}
 export function schedule(day, places, legOf) {
   let t = toMin(day.startTime) ?? 570, prev = places[day.startId] || null, travel = 0, stay = 0;
@@ -39,18 +52,24 @@ export function schedule(day, places, legOf) {
   for (const s of day.stops) {
     const p = places[s.place];
     if (!p) continue;
-    const leg = prev ? legOf(prev, p, s.mode || 'auto', t) : null;
+    let leg = prev ? legOf(prev, p, s.mode || 'auto', t) : null;
+    if (leg && validManualMin(s.manualMin)) {
+      leg = { ...leg, min: Math.round(+s.manualMin), estimated: false, manual: true, manualNote: String(s.manualNote || '').trim(), legs: [] };
+    }
     const from = prev, depart = t;
     if (leg) { t += leg.min; travel += leg.min; }
     const arrive = t, leave = t + (+p.stay || 0), today = hoursOf(p)?.[weekday(day.date)] ?? null, warn = hoursWarn(today, arrive, leave);
-    rows.push({ p, leg, from, depart, arrive, leave, today, warn, mode: s.mode || 'auto' });
+    rows.push({ p, leg, from, depart, arrive, leave, today, warn, mode: s.mode || 'auto', manualMin: validManualMin(s.manualMin) ? Math.round(+s.manualMin) : null, manualNote: String(s.manualNote || '').trim() });
     t = leave; stay += leave - arrive; prev = p;
   }
   const end = places[day.endId] || null;
   let last = null;
   if (end && prev && prev !== end) {
-    const leg = legOf(prev, end, day.endMode || 'auto', t);
-    last = { p: end, from: prev, leg, depart: t, arrive: t + leg.min, mode: day.endMode || 'auto' };
+    let leg = legOf(prev, end, day.endMode || 'auto', t);
+    if (leg && validManualMin(day.endManualMin)) {
+      leg = { ...leg, min: Math.round(+day.endManualMin), estimated: false, manual: true, manualNote: String(day.endManualNote || '').trim(), legs: [] };
+    }
+    last = { p: end, from: prev, leg, depart: t, arrive: t + leg.min, mode: day.endMode || 'auto', manualMin: validManualMin(day.endManualMin) ? Math.round(+day.endManualMin) : null, manualNote: String(day.endManualNote || '').trim() };
     t += leg.min; travel += leg.min;
   }
   return { rows, last, end: t, travel, stay };
@@ -96,12 +115,51 @@ export function optimize(start, pts, end, cost = (a, b) => estimate(a, b).min) {
   return cur;
 }
 
-// 分帳：回傳以台幣元計的餘額（正＝該收）與最少筆數導向的轉帳建議。rate＝1 港幣等於幾台幣。
-export function settle(expenses, memberIds, rate) {
+// 跨城市時只在同一城市區塊內順路排序，避免直線距離跨海混排。
+export function optimizeGrouped(start, pts, end, cost = (a, b) => estimate(a, b).min) {
+  if (pts.length < 2) return pts.map((_, i) => i);
+  const city = p => cityOfArea(p.area || areaOf(p.lat, p.lng));
+  const groups = [];
+  pts.forEach((p, i) => {
+    const c = city(p), last = groups.at(-1);
+    if (last && last.city === c) last.idxs.push(i);
+    else groups.push({ city: c, idxs: [i] });
+  });
+  if (groups.length === 1) return optimize(start, pts, end, cost);
+  const out = [];
+  let prev = start;
+  for (let g = 0; g < groups.length; g++) {
+    const idxs = groups[g].idxs;
+    const subPts = idxs.map(i => pts[i]);
+    const nextAnchor = g < groups.length - 1 ? pts[groups[g + 1].idxs[0]] : end;
+    const order = optimize(prev, subPts, nextAnchor, cost).map(k => idxs[k]);
+    out.push(...order);
+    prev = pts[order.at(-1)];
+  }
+  return out;
+}
+
+// 計算各幣別換算台幣倍率；rates 可為數字（1 HKD = ? TWD）或物件 { twd, cny, mop }（相對於 1 HKD）。
+export function toTwdFactor(cur, rates) {
+  const twdPerHkd = typeof rates === 'number' ? rates : rates?.twd;
+  if (!twdPerHkd) return null;
+  if (cur === 'TWD') return 1;
+  if (cur === 'HKD') return twdPerHkd;
+  if (typeof rates === 'object') {
+    const perHkd = rates?.[String(cur || '').toLowerCase()];
+    if (perHkd > 0) return twdPerHkd / perHkd;
+  }
+  return null;
+}
+
+// 分帳：回傳以台幣元計的餘額（正＝該收）與最少筆數導向的轉帳建議。
+export function settle(expenses, memberIds, rates) {
   const bal = Object.fromEntries(memberIds.map(i => [i, 0]));
   let total = 0;
   for (const e of expenses) {
-    const amt = Math.round((+e.amount || 0) * (e.cur === 'TWD' ? 1 : rate) * 100);
+    const f = toTwdFactor(e.cur, rates);
+    if (!f) continue;
+    const amt = Math.round((+e.amount || 0) * f * 100);
     const who = (e.for || []).filter(i => i in bal);
     if (!amt || !who.length || !(e.payer in bal)) continue;
     total += amt; bal[e.payer] += amt;

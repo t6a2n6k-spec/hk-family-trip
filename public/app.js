@@ -1,11 +1,11 @@
-import { CATS, PRIO, isAnchor, areaOf, estimate, toTime, weekday, addDays, schedule, optimize, settle, parseCoords, parseHours, hoursOf, hoursText, dayHours } from './logic.js';
+import { CATS, PRIO, AREAS, CURRENCIES, CUR_SYM, isAnchor, areaOf, cityOfArea, estimate, toTime, weekday, addDays, schedule, optimize, optimizeGrouped, settle, parseCoords, parseHours, hoursOf, hoursText, dayHours } from './logic.js';
 import { POPULAR } from './popular.js';
 
-const CACHE_NAME = 'hk-trip-3';
+const CACHE_NAME = 'hk-trip-4';
 const FIREBASE_CDN = 'https://www.gstatic.com/firebasejs/11.10.0';
 const $ = s => document.querySelector(s), WD = '日一二三四五六', LINES = ['#0069b4', '#d3281f', '#007f47', '#b75a00', '#7d499d', '#a8005c', '#00758a'];
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-let S = null, me = null, isAdmin = false, authReady = false, authBlocked = false;
+let S = null, me = null, isAdmin = false, authReady = false, authBlocked = false, transitEnabled = false;
 let day = 'd1', view = 'plan', dragging = false, pressed = false, pending = false, online = true, mapAll = false;
 let flt = { by: '', area: '', cat: '' }, hits = null, query = '', rateNow = null, wx = {}, cur = ls.get('cur') || 'TWD';
 let es = null, offlineTimer = null, metaLoaded = false;
@@ -44,6 +44,8 @@ const dayOf = pid => dayIds().find(d => S.days[d].stops.some(s => s.place === pi
 const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
 const dur = m => m < 60 ? `${m} 分` : `${Math.floor(m / 60)} 小時${m % 60 ? ` ${m % 60} 分` : ''}`;
 const rate = () => S.trip.rate || rateNow?.twd || null;
+const ratesObj = () => ({ twd: rate(), cny: rateNow?.cny || null, mop: rateNow?.mop || null });
+const areaOpts = () => Object.fromEntries(AREAS.map(a => [a, a]));
 const opts = (o, v) => Object.entries(o).map(([k, t]) => h`<option value="${k}" ${k === String(v ?? '') ? new Raw('selected') : ''}>${t}</option>`);
 const shareUrl = () => { const u = new URL(location.origin + '/'); u.searchParams.set('openExternalBrowser', '1'); return u.toString(); };
 const isInAppBrowser = () => /Line\/|FBAN|FBAV|Instagram|MicroMessenger|Twitter|Threads|WebView|;\s*wv\)/i.test(navigator.userAgent || '');
@@ -207,6 +209,7 @@ async function signInWithGoogle() {
     authBlocked = false;
     me = j.me.id;
     isAdmin = !!j.me.isAdmin;
+    transitEnabled = !!j.transitEnabled;
     await loadStateAndStart();
   } catch (e) {
     const code = e?.code || '';
@@ -251,7 +254,7 @@ const legKey = (a, b, mode, date, t) => [a.lat, a.lng, b.lat, b.lng, mode, date,
 const legFor = date => (a, b, mode, t) => { const c = legCache.get(legKey(a, b, mode, date, t)); return c && c !== 'none' ? c : { ...estimate(a, b, mode), checked: c === 'none' }; };
 const plan = id => schedule(S.days[id], S.places, legFor(S.days[id].date));
 async function fillLegs(id) {
-  if (legBusy.has(id) || !online || !me || authBlocked) return;
+  if (!transitEnabled || legBusy.has(id) || !online || !me || authBlocked) return;
   legBusy.add(id);
   try {
     for (let n = 0; n < 60 && S?.days?.[id] && !authBlocked; n++) {
@@ -316,7 +319,7 @@ function pool() {
   put($('#pool'), h`<div class="row"><h2 class="grow">想去的地方</h2><button class="btn quiet sm" data-act="popular">熱門景點</button></div>
   <form class="find" data-form="search"><div class="row"><input id="q" name="q" value="${query}" placeholder="店名、景點，或貼上地圖連結" aria-label="搜尋地點" autocomplete="off"><button class="btn">搜尋</button></div>
   ${hits && h`<div class="hits">${hits === 'busy' ? h`<p class="mute">搜尋中…</p>` : hits.length ? hits.map((x, i) => h`<button type="button" data-act="hit" data-id="${i}"><b>${x.name}</b><br><span class="mute">${x.addr}</span></button>`) : h`<p class="mute">找不到。換英文名或附近地標試試，也可以在地圖上按右鍵（手機長按）直接加。</p>`}<button type="button" data-act="nohits" class="mute">關閉結果</button></div>`}</form>
-  ${wants.length ? h`<div class="filters"><select data-flt="by" aria-label="誰想去的">${opts({ '': '所有人', ...Object.fromEntries(members().map(m => [m.id, m.name])) }, flt.by)}</select><select data-flt="area" aria-label="分區">${opts({ '': '所有分區', 香港島: '香港島', 九龍: '九龍', 新界: '新界', 離島: '離島' }, flt.area)}</select><select data-flt="cat" aria-label="類別">${opts({ '': '所有類別', sight: '景點', food: '正餐', snack: '小吃', shop: '購物', night: '夜景' }, flt.cat)}</select></div>`
+  ${wants.length ? h`<div class="filters"><select data-flt="by" aria-label="誰想去的">${opts({ '': '所有人', ...Object.fromEntries(members().map(m => [m.id, m.name])) }, flt.by)}</select><select data-flt="area" aria-label="分區">${opts({ '': '所有分區', ...areaOpts() }, flt.area)}</select><select data-flt="cat" aria-label="類別">${opts({ '': '所有類別', sight: '景點', food: '正餐', snack: '小吃', shop: '購物', night: '夜景' }, flt.cat)}</select></div>`
       : h`<div class="empty"><h3>還沒有人加景點</h3><p class="mute">在上方搜尋店名、貼上 Google 地圖連結，或點「熱門景點」挑選加入。</p></div>`}
   <ul id="poolist">${free.map(p => { const v = voters(p.id), mine = me && v.some(m => m.id === me), n = list('comments').filter(c => c.place === p.id).length; return h`<li class="want ${p.prio}" data-pid="${p.id}"><button class="name" data-act="place" data-id="${p.id}">${p.name}</button><div class="meta-row"><span class="mute">${p.area}，${CATS[p.cat]}，${PRIO[p.prio]}${n ? `，${n} 則留言` : ''}</span><a class="navlink" href="${gnav(p)}" target="_blank" rel="noopener" aria-label="從我現在位置導航到${p.name}">從我這導航</a></div>
     <div class="row">${face(p.by)}<button class="vote" data-act="vote" data-id="${p.id}" aria-pressed="${!!mine}" aria-label="我也想去，目前 ${v.length} 票" title="${v.map(m => m.name).join('、')}">♥ ${v.length}</button><select data-assign="${p.id}" aria-label="把${p.name}排進哪一天"><option value="">排進…</option>${dayIds().map((d, i) => h`<option value="${d}">第 ${i + 1} 天</option>`)}</select></div></li>`; })}</ul>
@@ -325,11 +328,14 @@ function pool() {
   ${!anchors.some(p => p.cat === 'stay') && h`<p class="mute">還沒設定飯店。搜尋飯店，類別選「住宿」，會自動設成每天的起終點。</p>`}`);
   sortable('#poolist');
 }
-function legRow(x, act) {
+function legRow(x, act, legTarget) {
   const l = x.leg; if (!l) return '';
-  return h`<div class="leg"><div class="row"><select data-${new Raw(act)} aria-label="交通方式">${opts({ auto: '自動', transit: '大眾運輸', walk: '步行', taxi: '計程車' }, x.mode)}</select><span>${{ walk: '步行', transit: '搭車', taxi: '計程車' }[l.mode]} ${l.estimated ? '約 ' : ''}${l.min} 分</span><a href="${gdir(x.from, x.p, l.mode)}" target="_blank" rel="noopener">Google 地圖</a></div>
-  ${l.mode === 'transit' && l.legs.filter(r => r.mode !== 'WALK').map(r => h`<span class="ride" style="--r:${RIDE[r.name] || '#4d606b'}" title="${r.from} 到 ${r.to}">${r.name} ${r.min} 分</span>`)}
-  ${l.mode === 'taxi' && !l.estimated && h`<div>未計塞車，含等車 5 分</div>`}${l.estimated && h`<div>${l.checked ? '查不到班次，用距離估算' : '正在查班次…'}</div>`}</div>`;
+  const modeLabel = { walk: '步行', transit: '搭車', taxi: '計程車' }[l.mode] || '移動';
+  return h`<div class="leg"><div class="row"><select data-${new Raw(act)} aria-label="交通方式">${opts({ auto: '自動', transit: '大眾運輸', walk: '步行', taxi: '計程車' }, x.mode)}</select><span>${l.manual ? h`<b>${l.min} 分</b><span class="manual-tag">手動</span>` : h`${modeLabel} ${l.estimated ? '約 ' : ''}${l.min} 分`}</span><span class="leg-actions"><button type="button" class="legbtn" data-act="legtime" data-id="${legTarget}">${l.manual ? '改時間' : '設時間'}</button><a href="${gdir(x.from, x.p, l.mode)}" target="_blank" rel="noopener">Google 地圖</a></span></div>
+  ${l.manual && l.manualNote && h`<div>${l.manualNote}</div>`}
+  ${!l.manual && l.mode === 'transit' && l.legs.filter(r => r.mode !== 'WALK').map(r => h`<span class="ride" style="--r:${RIDE[r.name] || '#4d606b'}" title="${r.from} 到 ${r.to}">${r.name} ${r.min} 分</span>`)}
+  ${!l.manual && l.mode === 'taxi' && !l.estimated && h`<div>未計塞車，含等車 5 分</div>`}
+  ${!l.manual && l.estimated && h`<div>${transitEnabled ? (l.checked ? '查不到班次，用距離估算' : '正在查班次…') : '距離估算，點「Google 地圖」查完可按「設時間」填入'}</div>`}</div>`;
 }
 function dayView() {
   const ids = dayIds(), d = S.days[day], i = ids.indexOf(day), P = plan(day), w = wx[d.date], anchors = Object.fromEntries(list('places').filter(isAnchor).map(p => [p.id, p.name]));
@@ -341,12 +347,12 @@ function dayView() {
   ${n > 0 && h`<div class="sum"><span>結束 <b>${toTime(P.end)}</b>${P.end >= 1440 && h` <span class="warn">隔天</span>`}</span><span>交通 <b>${dur(P.travel)}</b></span><span>停留 <b>${dur(P.stay)}</b></span></div>
   <div class="row wrap" style="margin-bottom:14px"><button class="btn sm" data-act="optimize" ${n < 2 && new Raw('disabled')}>順路排序</button><a class="btn quiet sm" style="text-decoration:none" target="_blank" rel="noopener" href="${'https://www.google.com/maps/dir/' + [start, ...P.rows.map(r => r.p), P.last?.p].filter(Boolean).map(p => `${p.lat},${p.lng}`).join('/')}">在 Google 地圖看整天</a></div>`}
   <div class="line">${start && h`<div class="end first"><div class="stn" data-n=""><b class="time">${d.startTime}</b> 從 ${start.name} 出發</div></div>`}
-  <ul id="stops">${P.rows.map((r, k) => { const id = d.stops.find(s => S.places[s.place] === r.p).place; return h`<li class="stop" data-pid="${id}">${legRow(r, `leg="${id}"`)}<div class="stn" data-n="${k + 1}"><div class="row"><button class="name grow" data-act="place" data-id="${id}">${r.p.name}</button><span class="time">${toTime(r.arrive)}–${toTime(r.leave)}</span></div>
+  <ul id="stops">${P.rows.map((r, k) => { const id = d.stops.find(s => S.places[s.place] === r.p).place; return h`<li class="stop" data-pid="${id}">${legRow(r, `leg="${id}"`, id)}<div class="stn" data-n="${k + 1}"><div class="row"><button class="name grow" data-act="place" data-id="${id}">${r.p.name}</button><span class="time">${toTime(r.arrive)}–${toTime(r.leave)}</span></div>
     ${r.warn.map(x => h`<div class="warn">${x}</div>`)}${r.p.note && h`<div class="mute">${r.p.note}</div>`}
     <div class="row stopbtns"><span class="mute grow">停留 ${dur(+r.p.stay || 0)}${r.today?.length ? `，營業 ${dayHours(r.today)}` : ''}</span><a class="navlink" href="${gnav(r.p)}" target="_blank" rel="noopener" aria-label="從我現在位置導航到${r.p.name}">導航</a><button data-act="up" data-id="${id}" aria-label="往前移" ${!k && new Raw('disabled')}>↑</button><button data-act="down" data-id="${id}" aria-label="往後移" ${k === n - 1 && new Raw('disabled')}>↓</button><button data-act="unplan" data-id="${id}" aria-label="放回想去清單">✕</button></div></div></li>`; })}</ul>
   ${!n && h`<p class="drophint">把想去的地方拖到這裡，或用「排進…」選第 ${i + 1} 天。</p>`}
-  ${P.last && h`<div class="end last">${legRow(P.last, 'endleg="1"')}<div class="stn" data-n=""><b class="time">${toTime(P.last.arrive)}</b> 抵達 ${P.last.p.name}</div></div>`}</div>
-  ${n > 0 && h`<p class="mute">班次資料：<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>。標「約」的是距離估算。</p>`}`);
+  ${P.last && h`<div class="end last">${legRow(P.last, 'endleg="1"', '__end__')}<div class="stn" data-n=""><b class="time">${toTime(P.last.arrive)}</b> 抵達 ${P.last.p.name}</div></div>`}</div>
+  ${n > 0 && h`<p class="mute">${transitEnabled ? h`班次資料：<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>。標「約」的是距離估算。` : '交通時間預設為距離估算（標「約」），實際路線請以 Google 地圖為準，也可按「設時間」填入真實分鐘數。'}</p>`}`);
   sortable('#stops');
 }
 function sortable(sel) {
@@ -372,14 +378,17 @@ function markTab(o) {
 document.addEventListener('pointermove', e => { if (dragging) markTab(e); });
 
 function money() {
-  const ex = list('expenses').sort((a, b) => b.date < a.date ? -1 : b.date > a.date ? 1 : b.at - a.at), r = rate(), M = members();
-  const ids = [...new Set([...M.map(m => m.id), ...ex.flatMap(e => [e.payer, ...e.for])])], out = r && settle(ex, ids, r);
+  const ex = list('expenses').sort((a, b) => b.date < a.date ? -1 : b.date > a.date ? 1 : b.at - a.at), R = ratesObj(), r = R.twd, M = members();
+  const ids = [...new Set([...M.map(m => m.id), ...ex.flatMap(e => [e.payer, ...e.for])])], out = r && settle(ex, ids, R);
   const f = twd => cur === 'TWD' ? `NT$${Math.round(twd).toLocaleString()}` : `HK$${(twd / r).toFixed(1)}`, nm = id => S.members[id]?.name || '已移除的成員';
+  const extraRates = [R.cny && `1 HKD ≈ ${R.cny.toFixed(3)} CNY`, R.mop && `1 HKD ≈ ${R.mop.toFixed(3)} MOP`].filter(Boolean).join('、');
+  const missingForeign = ex.some(e => (e.cur === 'CNY' && !R.cny) || (e.cur === 'MOP' && !R.mop));
   put($('#money'), h`<div><section><div class="row wrap"><h2 class="grow">分帳</h2><button class="btn quiet sm" data-act="cur">改用${cur === 'TWD' ? '港幣' : '台幣'}顯示</button><button class="btn sm" data-act="expense">記一筆</button></div>
-  <p class="mute">${r ? h`1 港幣 = ${r.toFixed(3)} 台幣（${S.trip.rate ? '自己設定' : h`今日參考匯率，<a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">Exchange Rate API</a>`}）` : '還拿不到匯率，請管理者到行程設定手動填。'} ${isAdmin && h`<button data-act="settings" style="text-decoration:underline">修改</button>`}</p>
+  <p class="mute">${r ? h`1 港幣 = ${r.toFixed(3)} 台幣（${S.trip.rate ? '自己設定' : h`今日參考匯率，<a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">Exchange Rate API</a>`}）${extraRates ? `；${extraRates}` : ''}` : '還拿不到匯率，請管理者到行程設定手動填。'} ${isAdmin && h`<button data-act="settings" style="text-decoration:underline">修改</button>`}</p>
+  ${missingForeign && h`<p class="warn">目前離線或尚未拿到人民幣／澳門元匯率，相關花費暫未計入總額。</p>`}
   ${!ex.length ? h`<div class="empty"><h3>還沒有花費</h3><p class="mute">誰先付錢就記一筆，這裡會算出最後誰該給誰多少。</p></div>` : r ? h`<p>全家共花 <b class="num" style="font-size:22px">${f(out.total)}</b>，平均每人 ${f(out.total / M.length)}</p>
   <h3 style="margin:18px 0 8px">這樣轉就結清</h3>${out.pays.length ? out.pays.map(p => h`<div class="pay">${face(p.from)} ${nm(p.from)} 給 ${face(p.to)} ${nm(p.to)}<span class="num">${f(p.twd)}</span></div>`) : h`<p class="mute">目前沒有人欠錢。</p>`}` : ''}</section>
-  ${ex.length > 0 && h`<section><h2>花費紀錄</h2><ul class="tbl">${ex.map(e => h`<li>${face(e.payer)}<button class="grow" data-act="expense" data-id="${e.id}"><b>${e.title}</b><br><span class="mute">${md(e.date)}，${nm(e.payer)}付，${e.for.length} 人分</span></button><span class="num">${e.cur === 'TWD' ? 'NT$' : 'HK$'}${(+e.amount).toLocaleString()}</span></li>`)}</ul></section>`}</div>`);
+  ${ex.length > 0 && h`<section><h2>花費紀錄</h2><ul class="tbl">${ex.map(e => h`<li>${face(e.payer)}<button class="grow" data-act="expense" data-id="${e.id}"><b>${e.title}</b><br><span class="mute">${md(e.date)}，${nm(e.payer)}付，${e.for.length} 人分</span></button><span class="num">${CUR_SYM[e.cur] || e.cur}${(+e.amount).toLocaleString()}</span></li>`)}</ul></section>`}</div>`);
 }
 const BK = { flight: '機票', hotel: '住宿', ticket: '門票', food: '餐廳', other: '其他' }, TG = { before: '出發前', pack: '行李', buy: '採買' };
 function prep() {
@@ -478,11 +487,11 @@ function placeForm(id, base) {
   <label class="na">打算待多久<select name="stay">${opts(stays, p.stay)}</select><input name="stayc" type="number" min="5" max="1440" step="5" value="${p.stay}" aria-label="自訂停留分鐘數" placeholder="分鐘" hidden></label>
   <label class="na">排在<select name="day">${opts({ '': '還沒排', ...Object.fromEntries(dayIds().map((d, i) => [d, `第 ${i + 1} 天（${md(S.days[d].date)}）`])) }, id ? dayOf(id) : '')}</select></label></div>
   <details class="na"><summary><b>營業時間</b> <span>${txt || (id && !p.hoursTried ? '還沒查到，可以自己填' : '查不到，可以自己填')}</span></summary>${hoursEditor(hs)}</details>
-  <p class="mute na">${txt && p.hoursSrc === 'osm' ? '來自 OpenStreetMap，請再確認。' : ''}${p.name && h`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name + ' 香港')}" target="_blank" rel="noopener">到 Google 地圖核對時間、看評價</a>`}</p>
+  <p class="mute na">${txt && p.hoursSrc === 'osm' ? '來自 OpenStreetMap，請再確認。' : ''}${p.name && h`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name + (new RegExp('香港|澳門|珠海|深圳').test(p.name) ? '' : ' ' + cityOfArea(p.area)))}" target="_blank" rel="noopener">到 Google 地圖核對時間、看評價</a>`}</p>
   ${Number.isFinite(p.lat) && Number.isFinite(p.lng) && h`<p class="mute" style="margin-top:6px"><a class="navlink" href="${gnav(p)}" target="_blank" rel="noopener">從我目前位置導航到這裡（Google 地圖）</a></p>`}
   <details ${p.note && new Raw('open')}><summary><b>更多設定</b> <span>${p.name ? '名稱、' : ''}分區、備註</span></summary><div class="f">
   ${p.name && h`<label class="full">名稱<input name="name" value="${p.name}" maxlength="60"></label>`}
-  <label>分區<select name="area">${opts({ 香港島: '香港島', 九龍: '九龍', 新界: '新界', 離島: '離島' }, p.area)}</select></label>
+  <label>分區<select name="area">${opts(areaOpts(), p.area)}</select></label>
   <label class="full">備註<textarea name="note" rows="2" maxlength="500">${p.note || ''}</textarea></label></div></details>
   ${id && h`<h3>留言</h3>${cm.map(c => h`<div class="cm">${face(c.by)}<span class="grow">${c.text}</span></div>`)}${me && h`<div class="row" style="margin-top:8px"><input id="cmt" placeholder="說說你的想法" aria-label="留言內容" maxlength="300"><button type="button" class="btn quiet" data-act="comment" data-id="${id}">留言</button></div>`}`}
   ${foot(id && 'delplace')}</form>`, async f => {
@@ -525,10 +534,37 @@ async function fillHours() {
 }
 function expenseForm(id) {
   const e = id ? S.expenses[id] : { title: '', amount: '', cur: 'HKD', payer: me || members()[0]?.id, for: members().map(m => m.id), date: S.days[day].date };
-  open(h`<form data-form="dlg"><h2>${id ? '修改花費' : '記一筆花費'}</h2><div class="f"><label class="full">項目<input name="title" value="${e.title}" required maxlength="60"></label><label>金額<input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="${e.amount}" required></label><label>幣別<select name="cur">${opts({ HKD: '港幣', TWD: '台幣' }, e.cur)}</select></label><label>誰付的<select name="payer">${opts(memberOpts(), e.payer)}</select></label><label>日期<input name="date" type="date" value="${e.date}" required></label><div class="full"><span class="mute">誰要分攤（平均）</span><div class="checks">${members().map(m => h`<label><input type="checkbox" name="for" value="${m.id}" ${e.for.includes(m.id) && new Raw('checked')}>${m.name}</label>`)}</div></div></div>${foot(id && 'delexpense')}</form>`, async f => {
+  open(h`<form data-form="dlg"><h2>${id ? '修改花費' : '記一筆花費'}</h2><div class="f"><label class="full">項目<input name="title" value="${e.title}" required maxlength="60"></label><label>金額<input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="${e.amount}" required></label><label>幣別<select name="cur">${opts(CURRENCIES, e.cur)}</select></label><label>誰付的<select name="payer">${opts(memberOpts(), e.payer)}</select></label><label>日期<input name="date" type="date" value="${e.date}" required></label><div class="full"><span class="mute">誰要分攤（平均）</span><div class="checks">${members().map(m => h`<label><input type="checkbox" name="for" value="${m.id}" ${e.for.includes(m.id) && new Raw('checked')}>${m.name}</label>`)}</div></div></div>${foot(id && 'delexpense')}</form>`, async f => {
     const v = val(f), who = new FormData(f).getAll('for'); if (!who.length) return toast('至少選一個分攤的人。');
     if (await send({ op: 'put', coll: 'expenses', id: id || uid(), value: { title: v.title.trim(), amount: +v.amount, cur: v.cur, payer: v.payer, date: v.date, for: who, at: e.at || Date.now() } })) close();
   }); dlg.dataset.id = id || '';
+}
+function legTimeForm(targetId) {
+  const d = S.days[day], P = plan(day), isEnd = targetId === '__end__';
+  const row = isEnd ? P.last : P.rows.find(r => d.stops.find(s => S.places[s.place] === r.p)?.place === targetId);
+  if (!row) return;
+  const curMin = row.manualMin ?? '', curNote = row.manualNote || '';
+  const hasManual = row.manualMin !== null && row.manualMin !== undefined;
+  open(h`<form data-form="dlg"><h2>交通時間（Google 地圖）</h2>
+  <p class="mute" style="margin:0 0 12px">${row.from.name} → ${row.p.name}<br><a href="${gdir(row.from, row.p, row.mode)}" target="_blank" rel="noopener">先開 Google 地圖查真實時間</a></p>
+  <div class="f">
+    <label>交通時間（分鐘）<input name="min" type="number" min="0" max="600" step="1" inputmode="numeric" value="${curMin}" placeholder="留空恢復距離估算"></label>
+    <label>備註（選填）<input name="note" maxlength="40" value="${curNote}" placeholder="如：A33X、金巴、計程車"></label>
+  </div>
+  <div class="foot">${hasManual && h`<button type="button" class="btn bad" data-act="clearlegtime">恢復估算</button>`}<button type="button" class="btn quiet" data-act="close">取消</button><button class="btn">儲存</button></div></form>`, async f => {
+    const v = val(f), raw = String(v.min ?? '').trim(), note = String(v.note ?? '').trim().slice(0, 40);
+    let minVal = null;
+    if (raw !== '') {
+      const n = Math.round(+raw);
+      if (!Number.isFinite(n) || n < 0 || n > 600) return toast('分鐘數請填 0 到 600。');
+      minVal = n;
+    }
+    const patch = isEnd
+      ? { endManualMin: minVal, endManualNote: minVal === null ? '' : note }
+      : { stops: d.stops.map(s => s.place === targetId ? { ...s, manualMin: minVal, manualNote: minVal === null ? '' : note } : s) };
+    if (await send({ op: 'patch', coll: 'days', id: day, value: patch })) close();
+  });
+  dlg.dataset.legtarget = targetId;
 }
 function bookingForm(id) {
   const b = id ? S.bookings[id] : { type: 'flight', title: '', date: S.days[dayIds()[0]].date, time: '', code: '', url: '', note: '' };
@@ -637,7 +673,7 @@ function delUndo(coll, id, label) {
 async function printAll() {
   toast('正在整理每天的班次…'); for (const d of dayIds()) { while (legBusy.has(d)) await new Promise(r => setTimeout(r, 200)); await fillLegs(d); }
   const b = list('bookings');
-  put($('#print'), h`<h1>${S.trip.title}</h1>${dayIds().map((d, i) => { const P = plan(d); return h`<section><h2>第 ${i + 1} 天，${md(S.days[d].date)} 週${WD[weekday(S.days[d].date)]}</h2><table>${S.places[S.days[d].startId] && h`<tr><td>${S.days[d].startTime}</td><td>從 ${S.places[S.days[d].startId].name} 出發</td></tr>`}${P.rows.map(r => h`<tr><td>${toTime(r.arrive)}–${toTime(r.leave)}</td><td><b>${r.p.name}</b> ${r.p.note}${r.leg && h`<br><small>${{ walk: '步行', transit: '搭車', taxi: '計程車' }[r.leg.mode]}${r.leg.estimated ? '約' : ''} ${r.leg.min} 分 ${r.leg.mode === 'transit' ? r.leg.legs.filter(l => l.mode !== 'WALK').map(l => l.name).join('、') : ''}</small>`}</td></tr>`)}${P.last && h`<tr><td>${toTime(P.last.arrive)}</td><td>抵達 ${P.last.p.name}</td></tr>`}</table></section>`; })}${b.length > 0 && h`<section><h2>訂位</h2><table>${b.map(x => h`<tr><td>${x.date && md(x.date)} ${x.time}</td><td><b>${x.title}</b> ${x.code} ${x.note}</td></tr>`)}</table></section>`}`);
+  put($('#print'), h`<h1>${S.trip.title}</h1>${dayIds().map((d, i) => { const P = plan(d); return h`<section><h2>第 ${i + 1} 天，${md(S.days[d].date)} 週${WD[weekday(S.days[d].date)]}</h2><table>${S.places[S.days[d].startId] && h`<tr><td>${S.days[d].startTime}</td><td>從 ${S.places[S.days[d].startId].name} 出發</td></tr>`}${P.rows.map(r => h`<tr><td>${toTime(r.arrive)}–${toTime(r.leave)}</td><td><b>${r.p.name}</b> ${r.p.note}${r.leg && h`<br><small>${r.leg.manual ? `${r.leg.min} 分 ${r.leg.manualNote || ''}` : `${{ walk: '步行', transit: '搭車', taxi: '計程車' }[r.leg.mode]}${r.leg.estimated ? '約' : ''} ${r.leg.min} 分 ${r.leg.mode === 'transit' ? r.leg.legs.filter(l => l.mode !== 'WALK').map(l => l.name).join('、') : ''}`}</small>`}</td></tr>`)}${P.last && h`<tr><td>${toTime(P.last.arrive)}</td><td>抵達 ${P.last.p.name}</td></tr>`}</table></section>`; })}${b.length > 0 && h`<section><h2>訂位</h2><table>${b.map(x => h`<tr><td>${x.date && md(x.date)} ${x.time}</td><td><b>${x.title}</b> ${x.code} ${x.note}</td></tr>`)}</table></section>`}`);
   window.print();
 }
 
@@ -670,10 +706,29 @@ const act = {
   vote: id => { if (!me) return toast('目前是離線唯讀模式，請連網登入。'); const k = id + '_' + me; send(S.votes[k] ? { op: 'del', coll: 'votes', id: k } : { op: 'put', coll: 'votes', id: k, value: { on: true } }); },
   up: id => { const i = S.days[day].stops.findIndex(s => s.place === id); send({ op: 'move', place: id, day, index: i - 1 }); }, down: id => { const i = S.days[day].stops.findIndex(s => s.place === id); send({ op: 'move', place: id, day, index: i + 1 }); },
   unplan: id => send({ op: 'move', place: id, day: null }),
+  legtime: id => legTimeForm(id),
+  clearlegtime: async () => {
+    const targetId = dlg.dataset.legtarget, d = S.days[day];
+    const patch = targetId === '__end__'
+      ? { endManualMin: null, endManualNote: '' }
+      : { stops: d.stops.map(s => s.place === targetId ? { ...s, manualMin: null, manualNote: '' } : s) };
+    if (await send({ op: 'patch', coll: 'days', id: day, value: patch })) close();
+  },
   optimize: async () => {
-    const d = S.days[day], old = d.stops, st = old.filter(s => S.places[s.place]), pt = st.map(s => S.places[s.place]), o = optimize(S.places[d.startId], pt, S.places[d.endId]);
-    if (o.every((x, i) => x === i)) return toast('現在的順序已經最順路了。');
-    const id = day; if (await send({ op: 'patch', coll: 'days', id, value: { stops: o.map(i => st[i]) } })) toast('已依距離重新排序，營業時間請再看一下。', '復原', () => send({ op: 'patch', coll: 'days', id, value: { stops: old } }));
+    const d = S.days[day], old = d.stops, st = old.filter(s => S.places[s.place]), pt = st.map(s => S.places[s.place]);
+    const cities = [...new Set(pt.map(p => cityOfArea(p.area || areaOf(p.lat, p.lng))))];
+    let o;
+    if (cities.length > 1) {
+      if (!confirm(`這一天跨了 ${cities.join('、')}，直線距離可能會把隔海景點混排。\n\n按「確定」改為「只在各城市區塊內分別順路排序」（不跨城亂跳）；按「取消」可手動調整順序。`)) return;
+      o = optimizeGrouped(S.places[d.startId], pt, S.places[d.endId]);
+    } else {
+      o = optimize(S.places[d.startId], pt, S.places[d.endId]);
+    }
+    if (o.every((x, i) => x === i)) return toast(cities.length > 1 ? '各城市區塊內已經是最順路了。' : '現在的順序已經最順路了。');
+    const id = day;
+    if (await send({ op: 'patch', coll: 'days', id, value: { stops: o.map(i => st[i]) } })) {
+      toast(cities.length > 1 ? '已依城市區塊分別順路排序，跨境段建議點「設時間」填入 Google 地圖時間。' : '已依距離重新排序，營業時間請再看一下。', '復原', () => send({ op: 'patch', coll: 'days', id, value: { stops: old } }));
+    }
   },
   comment: async id => { if (!me) return toast('請先登入。'); const t = $('#cmt').value.trim(); if (t && await send({ op: 'put', coll: 'comments', id: uid(), value: { place: id, by: me, text: t, at: Date.now() } })) { const w = document.createElement('div'); w.className = 'cm'; put(w, h`${face(me)}<span class="grow">${t}</span>`); $('#cmt').parentElement.before(w); $('#cmt').value = ''; } },
   delplace: () => { const id = dlg.dataset.id; close(); delUndo('places', id, S.places[id].name); }, delexpense: () => { const id = dlg.dataset.id; close(); delUndo('expenses', id, S.expenses[id].title); }, delbooking: () => { const id = dlg.dataset.id; close(); delUndo('bookings', id, S.bookings[id].title); }, deltask: id => delUndo('tasks', id, S.tasks[id].text),
@@ -784,6 +839,7 @@ async function boot() {
     const [meData, s] = await Promise.all([api('/api/me'), api('/api/state')]);
     me = meData.id;
     isAdmin = !!meData.isAdmin;
+    transitEnabled = !!meData.transitEnabled;
     authReady = true;
     authBlocked = false;
     online = true;
