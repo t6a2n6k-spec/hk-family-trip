@@ -1,7 +1,7 @@
 import { CATS, PRIO, isAnchor, areaOf, estimate, toTime, weekday, addDays, schedule, optimize, settle, parseCoords, parseHours, hoursOf, hoursText, dayHours } from './logic.js';
 import { POPULAR } from './popular.js';
 
-const CACHE_NAME = 'hk-trip-2';
+const CACHE_NAME = 'hk-trip-3';
 const FIREBASE_CDN = 'https://www.gstatic.com/firebasejs/11.10.0';
 const $ = s => document.querySelector(s), WD = '日一二三四五六', LINES = ['#0069b4', '#d3281f', '#007f47', '#b75a00', '#7d499d', '#a8005c', '#00758a'];
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -272,6 +272,7 @@ async function fillLegs(id) {
 }
 const gmode = { walk: 'walking', transit: 'transit', taxi: 'driving' };
 const gdir = (a, b, m) => `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${gmode[m]}`;
+const gnav = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
 const RIDE = { '荃灣綫': '#d3281f', '觀塘綫': '#007f47', '港島綫': '#0069b4', '將軍澳綫': '#7d499d', '東涌綫': '#b75a00', '機場快綫': '#00737a', '東鐵綫': '#2f7fa8', '屯馬綫': '#8a3b0f', '南港島綫': '#6f7a00', '迪士尼綫': '#c0457f' };
 
 // ---- 畫面 ----
@@ -317,10 +318,10 @@ function pool() {
   ${hits && h`<div class="hits">${hits === 'busy' ? h`<p class="mute">搜尋中…</p>` : hits.length ? hits.map((x, i) => h`<button type="button" data-act="hit" data-id="${i}"><b>${x.name}</b><br><span class="mute">${x.addr}</span></button>`) : h`<p class="mute">找不到。換英文名或附近地標試試，也可以在地圖上按右鍵（手機長按）直接加。</p>`}<button type="button" data-act="nohits" class="mute">關閉結果</button></div>`}</form>
   ${wants.length ? h`<div class="filters"><select data-flt="by" aria-label="誰想去的">${opts({ '': '所有人', ...Object.fromEntries(members().map(m => [m.id, m.name])) }, flt.by)}</select><select data-flt="area" aria-label="分區">${opts({ '': '所有分區', 香港島: '香港島', 九龍: '九龍', 新界: '新界', 離島: '離島' }, flt.area)}</select><select data-flt="cat" aria-label="類別">${opts({ '': '所有類別', sight: '景點', food: '正餐', snack: '小吃', shop: '購物', night: '夜景' }, flt.cat)}</select></div>`
       : h`<div class="empty"><h3>還沒有人加景點</h3><p class="mute">在上方搜尋店名、貼上 Google 地圖連結，或點「熱門景點」挑選加入。</p></div>`}
-  <ul id="poolist">${free.map(p => { const v = voters(p.id), mine = me && v.some(m => m.id === me), n = list('comments').filter(c => c.place === p.id).length; return h`<li class="want ${p.prio}" data-pid="${p.id}"><button class="name" data-act="place" data-id="${p.id}">${p.name}</button><div class="mute">${p.area}，${CATS[p.cat]}，${PRIO[p.prio]}${n ? `，${n} 則留言` : ''}</div>
+  <ul id="poolist">${free.map(p => { const v = voters(p.id), mine = me && v.some(m => m.id === me), n = list('comments').filter(c => c.place === p.id).length; return h`<li class="want ${p.prio}" data-pid="${p.id}"><button class="name" data-act="place" data-id="${p.id}">${p.name}</button><div class="meta-row"><span class="mute">${p.area}，${CATS[p.cat]}，${PRIO[p.prio]}${n ? `，${n} 則留言` : ''}</span><a class="navlink" href="${gnav(p)}" target="_blank" rel="noopener" aria-label="從我現在位置導航到${p.name}">從我這導航</a></div>
     <div class="row">${face(p.by)}<button class="vote" data-act="vote" data-id="${p.id}" aria-pressed="${!!mine}" aria-label="我也想去，目前 ${v.length} 票" title="${v.map(m => m.name).join('、')}">♥ ${v.length}</button><select data-assign="${p.id}" aria-label="把${p.name}排進哪一天"><option value="">排進…</option>${dayIds().map((d, i) => h`<option value="${d}">第 ${i + 1} 天</option>`)}</select></div></li>`; })}</ul>
   ${wants.length > 0 && !free.length && h`<p class="mute">${waiting ? '沒有符合篩選的地點。' : '全部都排進行程了。'}</p>`}
-  <h3 style="margin:22px 0 8px">住宿與交通點</h3><ul class="tbl">${anchors.map(p => h`<li><button class="grow" data-act="place" data-id="${p.id}">${p.name}</button><span class="mute">${CATS[p.cat]}</span></li>`)}</ul>
+  <h3 style="margin:22px 0 8px">住宿與交通點</h3><ul class="tbl">${anchors.map(p => h`<li><button class="grow" data-act="place" data-id="${p.id}">${p.name}</button><a class="navlink" href="${gnav(p)}" target="_blank" rel="noopener" aria-label="從我現在位置導航到${p.name}">導航</a><span class="mute">${CATS[p.cat]}</span></li>`)}</ul>
   ${!anchors.some(p => p.cat === 'stay') && h`<p class="mute">還沒設定飯店。搜尋飯店，類別選「住宿」，會自動設成每天的起終點。</p>`}`);
   sortable('#poolist');
 }
@@ -342,7 +343,7 @@ function dayView() {
   <div class="line">${start && h`<div class="end first"><div class="stn" data-n=""><b class="time">${d.startTime}</b> 從 ${start.name} 出發</div></div>`}
   <ul id="stops">${P.rows.map((r, k) => { const id = d.stops.find(s => S.places[s.place] === r.p).place; return h`<li class="stop" data-pid="${id}">${legRow(r, `leg="${id}"`)}<div class="stn" data-n="${k + 1}"><div class="row"><button class="name grow" data-act="place" data-id="${id}">${r.p.name}</button><span class="time">${toTime(r.arrive)}–${toTime(r.leave)}</span></div>
     ${r.warn.map(x => h`<div class="warn">${x}</div>`)}${r.p.note && h`<div class="mute">${r.p.note}</div>`}
-    <div class="row stopbtns"><span class="mute grow">停留 ${dur(+r.p.stay || 0)}${r.today?.length ? `，營業 ${dayHours(r.today)}` : ''}</span><button data-act="up" data-id="${id}" aria-label="往前移" ${!k && new Raw('disabled')}>↑</button><button data-act="down" data-id="${id}" aria-label="往後移" ${k === n - 1 && new Raw('disabled')}>↓</button><button data-act="unplan" data-id="${id}" aria-label="放回想去清單">✕</button></div></div></li>`; })}</ul>
+    <div class="row stopbtns"><span class="mute grow">停留 ${dur(+r.p.stay || 0)}${r.today?.length ? `，營業 ${dayHours(r.today)}` : ''}</span><a class="navlink" href="${gnav(r.p)}" target="_blank" rel="noopener" aria-label="從我現在位置導航到${r.p.name}">導航</a><button data-act="up" data-id="${id}" aria-label="往前移" ${!k && new Raw('disabled')}>↑</button><button data-act="down" data-id="${id}" aria-label="往後移" ${k === n - 1 && new Raw('disabled')}>↓</button><button data-act="unplan" data-id="${id}" aria-label="放回想去清單">✕</button></div></div></li>`; })}</ul>
   ${!n && h`<p class="drophint">把想去的地方拖到這裡，或用「排進…」選第 ${i + 1} 天。</p>`}
   ${P.last && h`<div class="end last">${legRow(P.last, 'endleg="1"')}<div class="stn" data-n=""><b class="time">${toTime(P.last.arrive)}</b> 抵達 ${P.last.p.name}</div></div>`}</div>
   ${n > 0 && h`<p class="mute">班次資料：<a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>。標「約」的是距離估算。</p>`}`);
@@ -393,15 +394,38 @@ function prep() {
 const map = L.map('map', { zoomControl: false }).setView([22.3, 114.12], 11);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 貢獻者' }).addTo(map);
-const layer = L.layerGroup().addTo(map); let fitted = '';
+const layer = L.layerGroup().addTo(map), myLocLayer = L.layerGroup().addTo(map); let fitted = '', locating = false;
 new ResizeObserver(() => map.invalidateSize()).observe($('#map'));
 function decode(s, prec) { const o = [], f = 10 ** prec; let i = 0, a = 0, b = 0; const n = () => { let r = 0, sh = 0, c; do { c = s.charCodeAt(i++) - 63; r += (c & 31) * 2 ** sh; sh += 5; } while (c >= 32); return r % 2 ? -(r + 1) / 2 : r / 2; }; while (i < s.length) { a += n(); b += n(); o.push([a / f, b / f]); } return o; }
+function locateMe() {
+  if (!navigator.geolocation) return toast('這個瀏覽器不支援定位功能。');
+  if (locating) return;
+  locating = true;
+  toast('正在取得你的位置…');
+  navigator.geolocation.getCurrentPosition(pos => {
+    locating = false;
+    const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+    myLocLayer.clearLayers();
+    if (Number.isFinite(accuracy) && accuracy > 0) {
+      L.circle([lat, lng], { radius: Math.min(accuracy, 1000), color: '#1a73e8', weight: 1, fillColor: '#1a73e8', fillOpacity: 0.14 }).addTo(myLocLayer);
+    }
+    L.circleMarker([lat, lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).bindTooltip('你目前的位置').addTo(myLocLayer);
+    map.invalidateSize({ animate: false });
+    map.setView([lat, lng], Math.max(map.getZoom(), 15));
+  }, err => {
+    locating = false;
+    const msg = err.code === 1 ? '沒有允許定位權限，請到瀏覽器設定開啟。'
+      : err.code === 3 ? '定位逾時，請到室外或稍後再試。'
+        : '暫時無法取得位置。';
+    toast(msg);
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 });
+}
 function pin(p, id, cls, text, c) {
   const m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: str(h`<div class="pin ${cls}" style="--c:${c || '#56666f'}">${text}</div>`), iconSize: [30, 30], iconAnchor: [15, 15] }), title: p.name, zIndexOffset: c ? 500 : 0 }).addTo(layer);
-  m.bindPopup(str(h`<b class="name">${p.name}</b><br><span class="mute">${p.area}，${CATS[p.cat]}</span><br><button class="btn sm" data-act="place" data-id="${id}">看內容</button>`));
+  m.bindPopup(str(h`<b class="name">${p.name}</b><br><span class="mute">${p.area}，${CATS[p.cat]}</span><div class="popbtns"><button class="btn sm" data-act="place" data-id="${id}">看內容</button><a class="btn quiet sm" href="${gnav(p)}" target="_blank" rel="noopener">從我這導航</a></div>`));
 }
 function drawMap() {
-  put($('#mapctl'), h`<button data-act="mapday" aria-pressed="${!mapAll}">第 ${dayIds().indexOf(day) + 1} 天</button><button data-act="mapall" aria-pressed="${mapAll}">全部</button>`);
+  put($('#mapctl'), h`<button data-act="mapday" aria-pressed="${!mapAll}">第 ${dayIds().indexOf(day) + 1} 天</button><button data-act="mapall" aria-pressed="${mapAll}">全部</button><button data-act="locate" title="顯示目前位置" aria-label="定位我">定位我</button>`);
   if (map.getContainer().querySelector('.leaflet-popup')) return;
   layer.clearLayers(); const pts = []; let drawn = 0;
   for (const id of dayIds()) {
@@ -455,6 +479,7 @@ function placeForm(id, base) {
   <label class="na">排在<select name="day">${opts({ '': '還沒排', ...Object.fromEntries(dayIds().map((d, i) => [d, `第 ${i + 1} 天（${md(S.days[d].date)}）`])) }, id ? dayOf(id) : '')}</select></label></div>
   <details class="na"><summary><b>營業時間</b> <span>${txt || (id && !p.hoursTried ? '還沒查到，可以自己填' : '查不到，可以自己填')}</span></summary>${hoursEditor(hs)}</details>
   <p class="mute na">${txt && p.hoursSrc === 'osm' ? '來自 OpenStreetMap，請再確認。' : ''}${p.name && h`<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name + ' 香港')}" target="_blank" rel="noopener">到 Google 地圖核對時間、看評價</a>`}</p>
+  ${Number.isFinite(p.lat) && Number.isFinite(p.lng) && h`<p class="mute" style="margin-top:6px"><a class="navlink" href="${gnav(p)}" target="_blank" rel="noopener">從我目前位置導航到這裡（Google 地圖）</a></p>`}
   <details ${p.note && new Raw('open')}><summary><b>更多設定</b> <span>${p.name ? '名稱、' : ''}分區、備註</span></summary><div class="f">
   ${p.name && h`<label class="full">名稱<input name="name" value="${p.name}" maxlength="60"></label>`}
   <label>分區<select name="area">${opts({ 香港島: '香港島', 九龍: '九龍', 新界: '新界', 離島: '離島' }, p.area)}</select></label>
@@ -640,7 +665,7 @@ const act = {
   span2: (_, b) => { b.hidden = true; b.previousElementSibling.hidden = false; },
   samehours: () => { const [a, ...rest] = dlg.querySelectorAll('.hr'), get = r => [...r.querySelectorAll('select,input')]; for (const r of rest) { get(r).forEach((x, i) => { x.value = get(a)[i].value; }); r.dataset.st = a.dataset.st; ['.span:nth-of-type(2)', '[data-act=span2]'].forEach(q => { r.querySelector(q).hidden = a.querySelector(q).hidden; }); } },
   view: id => { view = id; render(); if (id === 'map') fitted = '', setTimeout(drawMap, 60); },
-  settings, popular, close, day: id => { day = id; render(); }, mapday: () => { mapAll = false; map.closePopup(); drawMap(); }, mapall: async () => { mapAll = true; map.closePopup(); drawMap(); for (const d of dayIds()) { await fillLegs(d); if (mapAll) drawMap(); } },
+  settings, popular, close, day: id => { day = id; render(); }, mapday: () => { mapAll = false; map.closePopup(); drawMap(); }, mapall: async () => { mapAll = true; map.closePopup(); drawMap(); for (const d of dayIds()) { await fillLegs(d); if (mapAll) drawMap(); } }, locate: locateMe,
   place: id => { map.closePopup(); placeForm(id); }, hit: i => { const x = hits[i]; placeForm(null, { name: x.name, lat: x.lat, lng: x.lng, cat: x.cat || kindCat(x.kind || ''), ...(x.oh ? fromOsm(x.oh) : {}) }); }, nohits: () => { hits = null; render(); },
   vote: id => { if (!me) return toast('目前是離線唯讀模式，請連網登入。'); const k = id + '_' + me; send(S.votes[k] ? { op: 'del', coll: 'votes', id: k } : { op: 'put', coll: 'votes', id: k, value: { on: true } }); },
   up: id => { const i = S.days[day].stops.findIndex(s => s.place === id); send({ op: 'move', place: id, day, index: i - 1 }); }, down: id => { const i = S.days[day].stops.findIndex(s => s.place === id); send({ op: 'move', place: id, day, index: i + 1 }); },

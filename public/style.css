@@ -37,7 +37,7 @@ main>section{display:none;height:100%;overflow:auto;overscroll-behavior:contain}
 body[data-view=pool] #pool,body[data-view=plan] #pool,body[data-view=day] #day,body[data-view=map] #mapwrap,body[data-view=money] #money,body[data-view=prep] #prep{display:block}
 #mapwrap{overflow:hidden!important;position:relative}#map{position:absolute;inset:0;background:#cfe0e6}
 #mapctl{position:absolute;z-index:500;top:10px;right:10px;background:#fff;border-radius:6px;display:flex;overflow:hidden;box-shadow:0 1px 4px #0005}
-#mapctl button{padding:7px 12px;min-height:38px}#mapctl [aria-pressed=true]{background:var(--ink);color:#fff}
+#mapctl button{padding:7px 12px;min-height:38px}#mapctl button+button{border-left:1px solid var(--line)}#mapctl [aria-pressed=true]{background:var(--ink);color:#fff}
 @media(min-width:760px){
  body:is([data-view=pool],[data-view=plan],[data-view=day],[data-view=map]) main{display:grid;grid-template-columns:390px 1fr}
  body:is([data-view=pool],[data-view=plan],[data-view=day]) #mapwrap{display:block}
@@ -97,7 +97,10 @@ ul{list-style:none;margin:0;padding:0}
 
 .pin{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#fff;border:5px solid var(--c);font:900 12px/1 var(--sans);box-shadow:0 1px 4px #0006;color:var(--text)}
 .pin.want{padding:0;margin:0;border:3px solid #56666f;font-family:var(--song)}.pin.must{border-color:#e0332c}.pin.dim{opacity:.55}
-.leaflet-popup-content{font:14px/1.5 var(--sans);margin:12px 14px}.leaflet-popup-content .btn{margin-top:8px}.leaflet-container{font-family:var(--sans)}
+.leaflet-popup-content{font:14px/1.5 var(--sans);margin:12px 14px}.leaflet-popup-content .btn{margin-top:0}.leaflet-container{font-family:var(--sans)}
+.popbtns{display:flex;gap:6px;margin-top:8px;align-items:center}.leaflet-popup-content a.btn.quiet{color:var(--ink)}
+.navlink{color:#00588f;text-decoration:none;font-size:13.5px;white-space:nowrap}.navlink:hover{text-decoration:underline}
+.meta-row{display:flex;gap:8px;align-items:center;justify-content:space-between}
 
 .page>div{max-width:880px;margin:0 auto;padding:20px 16px 40px}.page section{margin-bottom:30px}.page h2{margin-bottom:10px}
 .tbl{background:#fff;border-radius:6px}.tbl li{padding:11px 14px;border-bottom:1px solid var(--page);display:flex;gap:12px;align-items:center}.tbl li>button.grow{text-align:left}

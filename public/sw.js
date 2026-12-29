@@ -1,5 +1,5 @@
 // 有網路一律拿最新的，斷線才用上次的內容（只能看，不能改）。
-const C = 'hk-trip-2';
+const C = 'hk-trip-3';
 const SHELL = ['/', '/style.css', '/app.js', '/logic.js', '/popular.js', '/vendor/leaflet.css', '/vendor/leaflet.js', '/vendor/sortable.js', '/icon.svg', '/app.webmanifest'];
 self.addEventListener('install', e => {
   self.skipWaiting();
