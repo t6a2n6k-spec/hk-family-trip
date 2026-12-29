@@ -1,0 +1,11 @@
+node_modules/
+data/
+seed/
+.env
+.env.*
+start.bat
+firebase-applet-config.json
+.firebaserc
+*.log
+.DS_Store
+HANDOFF.md
