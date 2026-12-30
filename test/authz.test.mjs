@@ -118,3 +118,14 @@ test('safePhotoUrl 與 email 驗證', () => {
   assert.equal(isValidEmail('test@example.com'), true);
   assert.equal(isValidEmail('not-an-email'), false);
 });
+
+test('searchCandidates 搜尋容錯（去除分店／總店／店與括號後綴，保留餅店／酒店）', async () => {
+  const { searchCandidates } = await import('../lib/authz.js');
+  assert.deepEqual(searchCandidates('蘭芳園 尖沙咀店'), ['蘭芳園 尖沙咀店', '蘭芳園 尖沙咀', '蘭芳園']);
+  assert.deepEqual(searchCandidates('蘭芳園（尖沙咀分店）'), ['蘭芳園（尖沙咀分店）', '蘭芳園']);
+  assert.deepEqual(searchCandidates('維記咖啡粉麵 總店'), ['維記咖啡粉麵 總店', '維記咖啡粉麵']);
+  assert.deepEqual(searchCandidates('安德魯餅店'), ['安德魯餅店']);
+  assert.deepEqual(searchCandidates('香港半島酒店'), ['香港半島酒店']);
+  assert.deepEqual(searchCandidates('Lan Fong Yuen'), ['Lan Fong Yuen']);
+  assert.deepEqual(searchCandidates('   '), []);
+});

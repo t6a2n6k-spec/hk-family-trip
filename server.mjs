@@ -7,7 +7,7 @@ import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { addDays, km } from './public/logic.js';
-import { COLLS, OpError, applyOps, normalizeEmail, isValidEmail, safePhotoUrl } from './lib/authz.js';
+import { COLLS, OpError, applyOps, normalizeEmail, isValidEmail, safePhotoUrl, searchCandidates } from './lib/authz.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(ROOT, 'public');
@@ -372,8 +372,8 @@ const lane = gap => {
 const osm = lane(1100);
 const transit = lane(150);
 
-const search = q => cached('s:' + q, 864e5, () => osm(async () => (
-  await get('https://nominatim.openstreetmap.org/search?format=jsonv2&extratags=1&limit=8&bounded=1&viewbox=113.25,22.88,114.65,22.05&accept-language=zh-HK&q=' + encodeURIComponent(q))
+const searchOnce = term => osm(async () => (
+  await get('https://nominatim.openstreetmap.org/search?format=jsonv2&extratags=1&limit=8&bounded=1&viewbox=113.25,22.88,114.65,22.05&accept-language=zh-HK&q=' + encodeURIComponent(term))
 ).map(h => ({
   name: h.name || h.display_name.split(',')[0],
   addr: h.display_name.split(', ').slice(1, 4).join('、'),
@@ -381,7 +381,15 @@ const search = q => cached('s:' + q, 864e5, () => osm(async () => (
   lng: +h.lon,
   kind: `${h.category}/${h.type}`,
   oh: h.extratags?.opening_hours || '',
-}))));
+})));
+
+const search = q => cached('s:' + q, 864e5, async () => {
+  for (const term of searchCandidates(q)) {
+    const hits = await searchOnce(term);
+    if (hits.length) return hits;
+  }
+  return [];
+});
 
 const norm = s => String(s).toLowerCase().replace(/香港|澳門|珠海|深圳|[\s()（）·・\-]/g, '');
 const hours = (name, lat, lng) => cached(['h', name, lat, lng].join('|'), 864e5, () => osm(async () => {
