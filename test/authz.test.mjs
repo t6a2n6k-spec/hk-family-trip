@@ -129,3 +129,45 @@ test('searchCandidates 搜尋容錯（去除分店／總店／店與括號後綴
   assert.deepEqual(searchCandidates('Lan Fong Yuen'), ['Lan Fong Yuen']);
   assert.deepEqual(searchCandidates('   '), []);
 });
+
+test('開放自動加入（openJoin）：自動配對空位、滿額自動關閉、關閉時拒訪', async () => {
+  const { resolveLoginAllowlist, countFreeSlots } = await import('../lib/authz.js');
+  const members = { m1: { name: 'A', order: 1 }, m2: { name: 'B', order: 2 }, m3: { name: 'C', order: 3 } };
+  const boot = 'admin@example.com';
+  const baseEntries = { [boot]: { memberId: 'm1', role: 'admin' } };
+
+  // 關閉狀態：名單外被拒
+  const closed = resolveLoginAllowlist({ email: 'new1@example.com', entries: baseEntries, openJoin: false, members, bootstrapAdminEmail: boot });
+  assert.equal(closed.allowed, false);
+  assert.equal(closed.reason, 'NOT_ALLOWED');
+  assert.equal(closed.changed, false);
+
+  // 開啟狀態：第一位自動綁定 m2，且因還有 m3，openJoin 維持 true
+  const join1 = resolveLoginAllowlist({ email: 'New1@Example.com', entries: baseEntries, openJoin: true, members, bootstrapAdminEmail: boot, now: 100 });
+  assert.equal(join1.allowed, true);
+  assert.equal(join1.access.memberId, 'm2');
+  assert.equal(join1.access.isAdmin, false);
+  assert.equal(join1.changed, true);
+  assert.equal(join1.openJoin, true);
+  assert.equal(join1.entries['new1@example.com'].addedBy, 'auto-join');
+  assert.equal(countFreeSlots(members, join1.entries), 1);
+
+  // 重複登入同一人不會佔新位
+  const again = resolveLoginAllowlist({ email: 'new1@example.com', entries: join1.entries, openJoin: true, members, bootstrapAdminEmail: boot });
+  assert.equal(again.allowed, true);
+  assert.equal(again.access.memberId, 'm2');
+  assert.equal(again.changed, false);
+
+  // 最後一個名額（m3）登入後，openJoin 自動關閉
+  const join2 = resolveLoginAllowlist({ email: 'new2@example.com', entries: join1.entries, openJoin: true, members, bootstrapAdminEmail: boot, now: 200 });
+  assert.equal(join2.allowed, true);
+  assert.equal(join2.access.memberId, 'm3');
+  assert.equal(join2.openJoin, false);
+  assert.equal(countFreeSlots(members, join2.entries), 0);
+
+  // 滿額後即使傳入 openJoin: true，也拒絕並自動關閉
+  const full = resolveLoginAllowlist({ email: 'stranger@example.com', entries: join2.entries, openJoin: true, members, bootstrapAdminEmail: boot });
+  assert.equal(full.allowed, false);
+  assert.equal(full.reason, 'FULL');
+  assert.equal(full.openJoin, false);
+});

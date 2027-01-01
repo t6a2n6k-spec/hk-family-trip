@@ -210,6 +210,7 @@ async function signInWithGoogle() {
     me = j.me.id;
     isAdmin = !!j.me.isAdmin;
     transitEnabled = !!j.transitEnabled;
+    if (isAdmin) { openJoin = !!j.openJoin; freeSlots = j.freeSlots ?? null; }
     await loadStateAndStart();
   } catch (e) {
     const code = e?.code || '';
@@ -391,11 +392,22 @@ function money() {
   ${ex.length > 0 && h`<section><h2>花費紀錄</h2><ul class="tbl">${ex.map(e => h`<li>${face(e.payer)}<button class="grow" data-act="expense" data-id="${e.id}"><b>${e.title}</b><br><span class="mute">${md(e.date)}，${nm(e.payer)}付，${e.for.length} 人分</span></button><span class="num">${CUR_SYM[e.cur] || e.cur}${(+e.amount).toLocaleString()}</span></li>`)}</ul></section>`}</div>`);
 }
 const BK = { flight: '機票', hotel: '住宿', ticket: '門票', food: '餐廳', other: '其他' }, TG = { before: '出發前', pack: '行李', buy: '採買' };
+function openJoinBox(on, slots) {
+  const full = slots === 0;
+  const slotsTxt = slots == null ? '' : (full ? '（名額已滿）' : `（剩 ${slots} 個名額，滿額自動關閉）`);
+  return h`<div class="openjoin-box ${on ? 'on' : ''}">
+    <div class="grow">
+      <b>${on ? '開放家人自動加入中' : '目前僅限名單內登入'}${slotsTxt}</b>
+      <span class="mute">${on ? '家人用 Google 登入會自動綁定空位並記住，之後不用重登；全員進來後請關閉或等滿額自動上鎖。' : '開啟後，家人不用先填 Gmail，點連結直接用 Google 登入就會自動加入並記住。'}</span>
+    </div>
+    <button type="button" class="btn ${on ? 'quiet' : ''} sm" data-act="toggleopenjoin" ${!on && full && new Raw('disabled')}>${on ? '立即關閉' : (full ? '名額已滿' : '開啟自動加入')}</button>
+  </div>`;
+}
 function prep() {
   const b = list('bookings').sort((a, z) => (a.date + a.time) < (z.date + z.time) ? -1 : 1), t = list('tasks').sort((a, z) => a.at - z.at), link = shareUrl();
   put($('#prep'), h`<div><section><div class="row"><h2 class="grow">訂位與票券</h2><button class="btn sm" data-act="booking">加一筆</button></div>${b.length ? h`<ul class="tbl">${b.map(x => h`<li><span class="mute" style="width:44px">${BK[x.type]}</span><button class="grow" data-act="booking" data-id="${x.id}"><b>${x.title}</b><br><span class="mute">${[x.date && md(x.date), x.time, x.code && `代號 ${x.code}`, x.note].filter(Boolean).join('，')}</span></button>${safeUrl(x.url) && h`<a href="${safeUrl(x.url)}" target="_blank" rel="noopener">開啟</a>`}</li>`)}</ul>` : h`<div class="empty"><h3>還沒有訂位資料</h3><p class="mute">把機票、飯店、門票的時間和訂位代號放這裡，全家都查得到。</p></div>`}</section>
   <section><div class="row wrap"><h2 class="grow">準備清單</h2>${!t.length && h`<button class="btn quiet sm" data-act="starter">加入常用項目</button>`}</div><div class="tasks">${Object.entries(TG).map(([g, name]) => h`<div><h3 style="margin-bottom:8px">${name}</h3><ul class="tbl">${t.filter(x => x.group === g).map(x => h`<li class="${x.done ? 'done' : ''}"><input type="checkbox" id="t-${x.id}" data-done="${x.id}" ${x.done && new Raw('checked')} aria-label="${x.text}"><span class="grow">${x.text}</span>${x.who && face(x.who)}<button data-act="deltask" data-id="${x.id}" aria-label="刪除${x.text}" class="mute">✕</button></li>`)}</ul><form data-form="task" data-group="${g}" class="row" style="margin-top:8px"><input id="new-${g}" name="text" placeholder="新增項目" aria-label="新增${name}項目" required maxlength="80"><button class="btn quiet">新增</button></form></div>`)}</div></section>
-  <section><h2>傳給家人（LINE 適用）</h2><div class="sharebox"><code>${link}</code><button class="btn quiet sm" data-act="copyshare">複製連結</button>${isAdmin && h`<button class="btn sm" data-act="allowlist">管理家人名單</button>`}</div><p class="mute" style="margin-top:6px">附上 <code>?openExternalBrowser=1</code> 可讓 LINE 改用 Safari／Chrome 開啟，避免無法登入 Google。</p></section>
+  <section><h2>傳給家人（LINE 適用）</h2><div class="sharebox"><code>${link}</code><button class="btn quiet sm" data-act="copyshare">複製連結</button>${isAdmin && h`<button class="btn sm" data-act="allowlist">管理家人名單</button>`}</div>${isAdmin && openJoinBox(openJoin, freeSlots)}<p class="mute" style="margin-top:6px">附上 <code>?openExternalBrowser=1</code> 可讓 LINE 改用 Safari／Chrome 開啟，避免無法登入 Google。</p></section>
   <section><h2>帶著走</h2><div class="row wrap"><button class="btn quiet" data-act="print">列印或存成 PDF</button><button class="btn quiet" data-act="export">下載備份檔</button>${isAdmin && h`<button class="btn quiet" data-act="import">從備份檔還原</button>`}</div></section></div>`);
 }
 
@@ -634,21 +646,25 @@ async function allowlistDlg() {
 }
 
 function renderAllowlistDlg(data) {
+  openJoin = !!data.openJoin;
+  freeSlots = data.freeSlots ?? null;
+  if (S) prep();
   const M = Object.entries(data.members || S.members).map(([id, v]) => ({ id, ...v })).sort((a, b) => a.order - b.order);
   const usedBy = Object.fromEntries(data.entries.map(e => [e.memberId, e.email]));
   const freeSlot = M.find(m => !usedBy[m.id])?.id || M[0]?.id;
   const link = shareUrl();
   open(h`<div class="in"><h2>家人名單管理</h2>
-  <p class="mute">只有這裡列出的 Gmail 才能登入。名單只存在伺服器端私有資料庫，不會公開給其他成員。</p>
+  ${openJoinBox(openJoin, freeSlots)}
+  <p class="mute">名單只存在伺服器端私有資料庫，不會公開給其他成員。移除帳號會立即登出對方。</p>
   <ul class="tbl allowlist">${data.entries.map(e => {
     const m = data.members[e.memberId];
     return h`<li>
-      <div class="grow"><div class="em"><b>${e.email}</b></div><div class="mute">${m ? `${e.memberId}（${m.name}）` : e.memberId}</div></div>
+      <div class="grow"><div class="em"><b>${e.email}</b></div><div class="mute">${m ? `${e.memberId}（${m.name}）` : e.memberId}${e.autoJoined ? ' · 自動加入' : ''}</div></div>
       <span class="badge ${e.role === 'admin' ? 'admin' : ''}">${e.role === 'admin' ? '管理者' : '成員'}</span>
       ${!e.isBootstrap && h`<button type="button" class="btn bad sm" data-act="rmallow" data-id="${e.email}">移除</button>`}
     </li>`;
   })}</ul>
-  <h3 style="margin:12px 0 8px">新增／更新家人帳號</h3>
+  <h3 style="margin:12px 0 8px">手動新增／更新家人帳號</h3>
   <form data-form="allowadd"><div class="f">
     <label class="full">Google 信箱（Gmail）<input name="email" type="email" required placeholder="family@gmail.com" maxlength="254"></label>
     <label>對應成員<select name="memberId">${M.map(m => h`<option value="${m.id}" ${m.id === freeSlot ? new Raw('selected') : ''}>${m.id}（${m.name}${usedBy[m.id] ? '，已綁定' : ''}）</option>`)}</select></label>
@@ -683,6 +699,20 @@ const act = {
   logout,
   retryboot: boot,
   allowlist: allowlistDlg,
+  toggleopenjoin: async () => {
+    if (!isAdmin) return;
+    const next = !openJoin;
+    try {
+      const data = await api('/api/admin/allowlist', { action: 'setOpenJoin', openJoin: next });
+      openJoin = !!data.openJoin;
+      freeSlots = data.freeSlots ?? null;
+      if (dlg.open && dlg.querySelector('.allowlist')) renderAllowlistDlg(data);
+      else prep();
+      toast(openJoin ? '已開啟家人自動加入（滿額會自動關閉）。' : '已關閉自動加入，恢復僅限名單內登入。');
+    } catch (e) {
+      if (e.status !== 401 && e.code !== 'NOT_ALLOWED') toast(e.message);
+    }
+  },
   rmallow: async email => {
     if (!confirm(`要移除 ${email} 的登入權限嗎？`)) return;
     try {
@@ -840,6 +870,7 @@ async function boot() {
     me = meData.id;
     isAdmin = !!meData.isAdmin;
     transitEnabled = !!meData.transitEnabled;
+    if (isAdmin) { openJoin = !!meData.openJoin; freeSlots = meData.freeSlots ?? null; }
     authReady = true;
     authBlocked = false;
     online = true;

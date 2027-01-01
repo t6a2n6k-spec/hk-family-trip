@@ -7,7 +7,7 @@ import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { addDays, km } from './public/logic.js';
-import { COLLS, OpError, applyOps, normalizeEmail, isValidEmail, safePhotoUrl, searchCandidates } from './lib/authz.js';
+import { COLLS, OpError, applyOps, normalizeEmail, isValidEmail, safePhotoUrl, searchCandidates, firstFreeMemberId, countFreeSlots, resolveLoginAllowlist } from './lib/authz.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUB = path.join(ROOT, 'public');
@@ -47,7 +47,7 @@ if (!IS_CLOUD) {
 }
 
 const COOKIE_NAME = 'hk_session';
-const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 45 * 24 * 60 * 60 * 1000;
 const SESSION_TTL_SEC = Math.floor(SESSION_TTL_MS / 1000);
 const CACHE_TTL_MS = 30 * 1000;
 const MAX_STATE_BYTES = 900_000;
@@ -91,7 +91,7 @@ function loadSeed() {
 let state = null;
 let legCache = {};
 let initPromise = null;
-let allowCache = { entries: null, at: 0 };
+let allowCache = { entries: null, openJoin: false, at: 0 };
 const sessionCache = new Map();
 let lastBackupDay = '';
 let legSaveTimer = null;
@@ -157,45 +157,44 @@ async function init() {
   return initPromise;
 }
 
-function firstFreeMemberId(members, entries) {
-  const used = new Set(Object.values(entries || {}).map(x => x.memberId));
-  const ordered = Object.entries(members || {}).sort((a, b) => (a[1].order ?? 99) - (b[1].order ?? 99)).map(([id]) => id);
-  return ordered.find(id => !used.has(id)) || null;
-}
-
 async function ensureBootstrapAdmin(members) {
   if (!BOOTSTRAP_ADMIN_EMAIL) return;
   await db.runTransaction(async tx => {
     const snap = await tx.get(allowlistRef);
-    const entries = snap.exists && snap.data()?.entries && typeof snap.data().entries === 'object'
-      ? { ...snap.data().entries }
-      : {};
+    const data = snap.exists ? snap.data() : {};
+    const entries = data?.entries && typeof data.entries === 'object' ? { ...data.entries } : {};
+    const openJoin = Boolean(data?.openJoin);
     if (entries[BOOTSTRAP_ADMIN_EMAIL]) {
       if (entries[BOOTSTRAP_ADMIN_EMAIL].role !== 'admin') {
         entries[BOOTSTRAP_ADMIN_EMAIL] = { ...entries[BOOTSTRAP_ADMIN_EMAIL], role: 'admin' };
-        tx.set(allowlistRef, { entries, updatedAt: Date.now() });
+        tx.set(allowlistRef, { entries, openJoin, updatedAt: Date.now() });
       }
-      allowCache = { entries, at: Date.now() };
+      allowCache = { entries, openJoin, at: Date.now() };
       return;
     }
     const memberId = firstFreeMemberId(members, entries);
     if (!memberId) return;
     entries[BOOTSTRAP_ADMIN_EMAIL] = { memberId, role: 'admin', addedAt: Date.now(), addedBy: 'bootstrap' };
-    tx.set(allowlistRef, { entries, updatedAt: Date.now() });
-    allowCache = { entries, at: Date.now() };
+    const nextOpenJoin = openJoin && Boolean(firstFreeMemberId(members, entries));
+    tx.set(allowlistRef, { entries, openJoin: nextOpenJoin, updatedAt: Date.now() });
+    allowCache = { entries, openJoin: nextOpenJoin, at: Date.now() };
   });
 }
 
-async function getAllowlist(force = false) {
+async function getAllowlistDoc(force = false) {
   if (!force && allowCache.entries && Date.now() - allowCache.at < CACHE_TTL_MS) {
-    return allowCache.entries;
+    return { entries: allowCache.entries, openJoin: allowCache.openJoin };
   }
   const snap = await allowlistRef.get();
-  const entries = snap.exists && snap.data()?.entries && typeof snap.data().entries === 'object'
-    ? snap.data().entries
-    : {};
-  allowCache = { entries, at: Date.now() };
-  return entries;
+  const data = snap.exists ? snap.data() : {};
+  const entries = data?.entries && typeof data.entries === 'object' ? data.entries : {};
+  const openJoin = Boolean(data?.openJoin);
+  allowCache = { entries, openJoin, at: Date.now() };
+  return { entries, openJoin };
+}
+
+async function getAllowlist(force = false) {
+  return (await getAllowlistDoc(force)).entries;
 }
 
 function resolveAccess(email, entries) {
@@ -572,11 +571,32 @@ const server = http.createServer(async (req, res) => {
           return json(res, 403, { error: 'Google 帳號信箱未通過驗證。', code: 'NOT_ALLOWED' });
         }
 
-        const entries = await getAllowlist(true);
-        const access = resolveAccess(email, entries);
-        if (!access || !state.members[access.memberId]) {
-          return json(res, 403, { error: '這個 Google 帳號不在家庭名單內，請聯繫管理者加入。', code: 'NOT_ALLOWED' });
+        let loginOutcome = null;
+        await db.runTransaction(async tx => {
+          const snap = await tx.get(allowlistRef);
+          const data = snap.exists ? snap.data() : {};
+          const entries = data?.entries && typeof data.entries === 'object' ? data.entries : {};
+          const openJoin = Boolean(data?.openJoin);
+          loginOutcome = resolveLoginAllowlist({
+            email,
+            entries,
+            openJoin,
+            members: state.members,
+            bootstrapAdminEmail: BOOTSTRAP_ADMIN_EMAIL,
+            now: Date.now(),
+          });
+          if (loginOutcome.changed) {
+            tx.set(allowlistRef, { entries: loginOutcome.entries, openJoin: loginOutcome.openJoin, updatedAt: Date.now() });
+          }
+        });
+        allowCache = { entries: loginOutcome.entries, openJoin: loginOutcome.openJoin, at: Date.now() };
+        if (!loginOutcome.allowed) {
+          const msg = loginOutcome.reason === 'FULL'
+            ? '家庭成員名額已滿，請聯繫管理者確認。'
+            : '這個 Google 帳號不在家庭名單內，請聯繫管理者加入或開啟自動加入。';
+          return json(res, 403, { error: msg, code: 'NOT_ALLOWED' });
         }
+        const access = loginOutcome.access;
 
         const gName = String(decoded.name || '').trim().slice(0, 12);
         const gPhoto = safePhotoUrl(decoded.picture || '');
@@ -615,7 +635,11 @@ const server = http.createServer(async (req, res) => {
         return json(
           res,
           200,
-          { me: { id: access.memberId, isAdmin: access.isAdmin, name: member?.name || '', photo: safePhotoUrl(member?.photo) }, transitEnabled: !DISABLE_TRANSITOUS },
+          {
+            me: { id: access.memberId, isAdmin: access.isAdmin, name: member?.name || '', photo: safePhotoUrl(member?.photo) },
+            transitEnabled: !DISABLE_TRANSITOUS,
+            ...(access.isAdmin ? { openJoin: loginOutcome.openJoin, freeSlots: countFreeSlots(txRes.state.members, loginOutcome.entries) } : {}),
+          },
           { 'Set-Cookie': sessionCookieHeader(req, rawToken, SESSION_TTL_SEC) }
         );
       }
@@ -665,6 +689,30 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/admin/allowlist') {
         if (!session.isAdmin) return json(res, 403, { error: '只有管理者可以管理家人名單', code: 'FORBIDDEN_OP' });
         const action = b?.action;
+
+        if (action === 'setOpenJoin') {
+          const wantOpen = b?.openJoin === true;
+          let updatedEntries = null;
+          let finalOpen = wantOpen;
+          try {
+            await db.runTransaction(async tx => {
+              const snap = await tx.get(allowlistRef);
+              const entries = snap.exists && snap.data()?.entries ? { ...snap.data().entries } : {};
+              if (wantOpen && !firstFreeMemberId(state.members, entries)) {
+                throw new OpError('目前成員名額都已綁定，無法開啟自動加入；如需更換請先移除舊帳號。', 400);
+              }
+              tx.set(allowlistRef, { entries, openJoin: wantOpen, updatedAt: Date.now() });
+              updatedEntries = entries;
+              finalOpen = wantOpen;
+            });
+          } catch (e) {
+            if (e instanceof OpError) return json(res, e.status, { error: e.message, code: e.code });
+            throw e;
+          }
+          allowCache = { entries: updatedEntries, openJoin: finalOpen, at: Date.now() };
+          return json(res, 200, formatAllowlist(updatedEntries, finalOpen));
+        }
+
         const email = normalizeEmail(b?.email);
         if (!isValidEmail(email)) return json(res, 400, { error: 'Email 格式不對' });
 
@@ -674,10 +722,12 @@ const server = http.createServer(async (req, res) => {
           if (!Object.hasOwn(state.members, memberId)) return json(res, 400, { error: '成員代號不存在' });
           let prevEntry = null;
           let updatedEntries = null;
+          let updatedOpen = false;
           try {
             await db.runTransaction(async tx => {
               const snap = await tx.get(allowlistRef);
-              const entries = snap.exists && snap.data()?.entries ? { ...snap.data().entries } : {};
+              const data = snap.exists ? snap.data() : {};
+              const entries = data?.entries && typeof data.entries === 'object' ? { ...data.entries } : {};
               for (const [k, v] of Object.entries(entries)) {
                 if (k !== email && v.memberId === memberId) {
                   throw new OpError('這個成員位置已綁定其他 Gmail，請先移除舊的再新增。', 400);
@@ -690,34 +740,39 @@ const server = http.createServer(async (req, res) => {
                 addedAt: prevEntry?.addedAt || Date.now(),
                 addedBy: session.memberId,
               };
-              tx.set(allowlistRef, { entries, updatedAt: Date.now() });
+              const nextOpen = Boolean(data?.openJoin) && Boolean(firstFreeMemberId(state.members, entries));
+              tx.set(allowlistRef, { entries, openJoin: nextOpen, updatedAt: Date.now() });
               updatedEntries = entries;
+              updatedOpen = nextOpen;
             });
           } catch (e) {
             if (e instanceof OpError) return json(res, e.status, { error: e.message, code: e.code });
             throw e;
           }
-          allowCache = { entries: updatedEntries, at: Date.now() };
+          allowCache = { entries: updatedEntries, openJoin: updatedOpen, at: Date.now() };
           if (prevEntry && (prevEntry.memberId !== memberId || prevEntry.role !== updatedEntries[email].role)) {
             await revokeSessionsByEmail(email);
           }
-          return json(res, 200, formatAllowlist(updatedEntries));
+          return json(res, 200, formatAllowlist(updatedEntries, updatedOpen));
         }
 
         if (action === 'remove') {
           if (email === BOOTSTRAP_ADMIN_EMAIL) return json(res, 400, { error: '不能移除預設管理者帳號' });
           if (email === session.email) return json(res, 400, { error: '不能移除自己目前登入的帳號' });
           let updatedEntries = null;
+          let updatedOpen = false;
           await db.runTransaction(async tx => {
             const snap = await tx.get(allowlistRef);
-            const entries = snap.exists && snap.data()?.entries ? { ...snap.data().entries } : {};
+            const data = snap.exists ? snap.data() : {};
+            const entries = data?.entries && typeof data.entries === 'object' ? { ...data.entries } : {};
             delete entries[email];
-            tx.set(allowlistRef, { entries, updatedAt: Date.now() });
+            updatedOpen = Boolean(data?.openJoin);
+            tx.set(allowlistRef, { entries, openJoin: updatedOpen, updatedAt: Date.now() });
             updatedEntries = entries;
           });
-          allowCache = { entries: updatedEntries, at: Date.now() };
+          allowCache = { entries: updatedEntries, openJoin: updatedOpen, at: Date.now() };
           await revokeSessionsByEmail(email);
-          return json(res, 200, formatAllowlist(updatedEntries));
+          return json(res, 200, formatAllowlist(updatedEntries, updatedOpen));
         }
 
         return json(res, 400, { error: '不認得的名單操作' });
@@ -734,12 +789,18 @@ const server = http.createServer(async (req, res) => {
 
       if (p === '/api/me') {
         const m = state.members[session.memberId];
+        let adminMeta = {};
+        if (session.isAdmin) {
+          const doc = await getAllowlistDoc();
+          adminMeta = { openJoin: doc.openJoin, freeSlots: countFreeSlots(state.members, doc.entries) };
+        }
         return json(res, 200, {
           id: session.memberId,
           isAdmin: session.isAdmin,
           name: m?.name || '',
           photo: safePhotoUrl(m?.photo),
           transitEnabled: !DISABLE_TRANSITOUS,
+          ...adminMeta,
         });
       }
 
@@ -767,8 +828,8 @@ const server = http.createServer(async (req, res) => {
 
       if (p === '/api/admin/allowlist') {
         if (!session.isAdmin) return json(res, 403, { error: '只有管理者可以檢視家人名單', code: 'FORBIDDEN_OP' });
-        const entries = await getAllowlist(true);
-        return json(res, 200, formatAllowlist(entries));
+        const doc = await getAllowlistDoc(true);
+        return json(res, 200, formatAllowlist(doc.entries, doc.openJoin));
       }
 
       if (p === '/api/search' || p === '/api/rate' || p === '/api/weather' || p === '/api/hours') {
@@ -812,16 +873,17 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-function formatAllowlist(entries) {
+function formatAllowlist(entries, openJoin = false) {
   const list = Object.entries(entries || {})
     .map(([email, v]) => ({
       email,
       memberId: v.memberId,
       role: email === BOOTSTRAP_ADMIN_EMAIL ? 'admin' : (v.role === 'admin' ? 'admin' : 'member'),
       isBootstrap: email === BOOTSTRAP_ADMIN_EMAIL,
+      autoJoined: v.addedBy === 'auto-join',
     }))
     .sort((a, b) => (state.members[a.memberId]?.order ?? 99) - (state.members[b.memberId]?.order ?? 99));
-  return { entries: list, members: state.members };
+  return { entries: list, members: state.members, openJoin: Boolean(openJoin), freeSlots: countFreeSlots(state.members, entries) };
 }
 
 server.on('error', e => {
