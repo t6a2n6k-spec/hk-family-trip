@@ -1,11 +1,11 @@
 import { CATS, PRIO, AREAS, CURRENCIES, CUR_SYM, isAnchor, areaOf, cityOfArea, estimate, toTime, weekday, addDays, schedule, optimize, optimizeGrouped, settle, parseCoords, parseHours, hoursOf, hoursText, dayHours } from './logic.js';
 import { POPULAR } from './popular.js';
 
-const CACHE_NAME = 'hk-trip-4';
+const CACHE_NAME = 'hk-trip-6';
 const FIREBASE_CDN = 'https://www.gstatic.com/firebasejs/11.10.0';
 const $ = s => document.querySelector(s), WD = '日一二三四五六', LINES = ['#0069b4', '#d3281f', '#007f47', '#b75a00', '#7d499d', '#a8005c', '#00758a'];
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-let S = null, me = null, isAdmin = false, authReady = false, authBlocked = false, transitEnabled = false;
+let S = null, me = null, isAdmin = false, authReady = false, authBlocked = false, transitEnabled = false, openJoin = false, freeSlots = null;
 let day = 'd1', view = 'plan', dragging = false, pressed = false, pending = false, online = true, mapAll = false;
 let flt = { by: '', area: '', cat: '' }, hits = null, query = '', rateNow = null, wx = {}, cur = ls.get('cur') || 'TWD';
 let es = null, offlineTimer = null, metaLoaded = false;
@@ -85,6 +85,8 @@ function handleAuthLost(status, msg) {
   authReady = false;
   me = null;
   isAdmin = false;
+  openJoin = false;
+  freeSlots = null;
   S = null;
   stopSSE();
   clearOfflineCache();
@@ -150,6 +152,12 @@ function showAuthGate(mode = 'login', detail = '') {
   if (mode === 'offline') {
     put(gate, h`<div class="authcard"><img class="authicon" src="/icon.svg" alt=""><h1>目前沒有網路</h1>
       <p class="sub">這台裝置還沒有離線行程副本，請連網並登入後即可自動保存離線副本。</p>
+      <button class="btn" data-act="retryboot">重新連線</button></div>`);
+    return;
+  }
+  if (mode === 'error') {
+    put(gate, h`<div class="authcard"><img class="authicon" src="/icon.svg" alt=""><h1>載入失敗</h1>
+      <p class="sub">${detail || '畫面載入時發生錯誤，請重新連線或重新整理頁面。'}</p>
       <button class="btn" data-act="retryboot">重新連線</button></div>`);
     return;
   }
@@ -241,6 +249,8 @@ async function logout() {
   try { await fetch('/api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch {}
   me = null;
   isAdmin = false;
+  openJoin = false;
+  freeSlots = null;
   authReady = false;
   authBlocked = true;
   S = null;
@@ -880,6 +890,12 @@ async function boot() {
     loadMetaOnce();
   } catch (e) {
     if (e.status === 401 || (e.status === 403 && e.code === 'NOT_ALLOWED')) return;
+    const isNetworkErr = e instanceof TypeError || !navigator.onLine || (e.status >= 502 && e.status <= 504);
+    if (!isNetworkErr) {
+      console.error('boot failed', e);
+      showAuthGate('error', '讀取畫面時發生錯誤，請重新整理頁面再試。');
+      return;
+    }
     // 斷線（例如飛航模式）時，若本機有上次登入後的離線副本，就顯示唯讀版本。
     try {
       const c = await globalThis.caches?.open(CACHE_NAME);
